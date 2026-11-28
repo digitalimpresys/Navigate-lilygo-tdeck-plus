@@ -115,7 +115,7 @@ Il protocollo e' in `include/nav_messages.h`, che deve essere lo stesso file in 
 
 ## Tracciato
 
-Il plotter registra da solo il tracciato della barca: un punto ogni 25 metri percorsi, nessuno da fermi. I punti stanno in memoria (al massimo 4000, circa 54 miglia; quando e' pieno viene tolto il quarto piu' vecchio) e vengono salvati sulla SD ogni paio di minuti, nel file `track.bin`. Sulla mappa e' la linea arancione. Dal telefono, nella web app, pagina Waypoint, linguetta Tracciato: lunghezza, inizio e durata, salvataggio come file GPX, nuovo tracciato. Il codice e' in `include/nav_track.h`, uguale a quello del nodo Heltec.
+Il plotter registra da solo il tracciato della barca: un punto ogni 25 metri percorsi, nessuno da fermi. I punti stanno in memoria (al massimo 4000, circa 54 miglia; quando e' pieno viene tolto il quarto piu' vecchio) e vengono salvati sulla SD ogni paio di minuti, nel file `track.bin`. Sulla mappa e' la linea arancione. Dal telefono, nella web app, pagina Waypoint, linguetta Tracciato: lunghezza, inizio e durata, salvataggio come file GPX, nuovo tracciato. Il codice e' in `include/nav_track.h`, uguale a quello del nodo Heltec (repository Navigate-heltec-node).
 
 ## Simulatori di barca
 
@@ -133,7 +133,7 @@ Ognuno ha il suo README. Si compilano e caricano dalla propria cartella con `pio
 
 ## Nodo Heltec con web app
 
-`navplotter-heltec/` è il firmware per **Heltec WiFi LoRa 32 V3 con GPS esterno**: fa lo stesso lavoro del plotter (GPS, traffico LoRa, mesh, allarme di abbordo) ma senza schermo cartografico, e mostra tutto su telefono o tablet tramite una web app servita dalla scheda via WiFi. Interfaccia in inglese e italiano. Dettagli nel suo README.
+Il firmware per **Heltec WiFi LoRa 32 V3 e V2 con GPS esterno** ha un repository proprio: [Navigate-heltec-node](https://github.com/digitalimpresys/Navigate-heltec-node) (prima era nella cartella `navplotter-heltec/` di questo repository; la storia git è passata con lui). Fa lo stesso lavoro del plotter (GPS, traffico LoRa, mesh, allarme di abbordo) ma senza schermo cartografico, e mostra tutto su telefono o tablet tramite una web app servita dalla scheda via WiFi. Interfaccia in inglese e italiano. Il suo workflow compila `heltec-v3-node.bin` e `heltec-v2-node.bin` per la pagina flasher.
 
 ## Carte nautiche per la SD
 
@@ -172,4 +172,4 @@ Il plotter crea anche una sua rete WiFi e serve la stessa web app del nodo Helte
 
 Le carte arrivano al telefono dalla SD del plotter, quindi non serve internet. Waypoint, rotte e destinazione sono in comune: ciò che si cambia sul plotter compare sul telefono e viceversa. Il WiFi si spegne con la spunta "WiFi" nelle impostazioni.
 
-La web app è `web/index.html` (una copia è in `navplotter-heltec/web/`: vanno tenute uguali); `tools/embed_web.py` la comprime in `src/web_page.h` a ogni compilazione.
+La web app è `web/index.html` (una copia è in `web/` del repository [Navigate-heltec-node](https://github.com/digitalimpresys/Navigate-heltec-node): vanno tenute uguali); `tools/embed_web.py` la comprime in `src/web_page.h` a ogni compilazione.
