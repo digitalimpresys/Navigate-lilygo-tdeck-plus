@@ -18,7 +18,8 @@
     VIN -> 3V3      GND -> GND      SDA -> GPIO21      SCL -> GPIO22
 
   Librerie (Gestore librerie Arduino): "Adafruit BNO08x" (con le dipendenze)
-  Pacchetto schede: esp32 di Espressif, versione 3.x
+  Pacchetto schede: esp32 di Espressif, versione 2.x o 3.x
+  Senza compilare: si installa dalla pagina flasher Navigate, voce "Giroscopio Esp-Now".
 */
 
 #include <Wire.h>
@@ -26,6 +27,8 @@
 #include <esp_wifi.h>
 #include <esp_now.h>
 #include <Adafruit_BNO08x.h>
+
+#define FW_VERSION "1.0.0"
 
 // ------------------ IMPOSTAZIONI ------------------
 #define CANALE_ESPNOW   1       // deve essere uguale su trasmettitore e ricevitori
@@ -63,7 +66,7 @@ void attivaReport() {
 void setup() {
   Serial.begin(115200);
   delay(500);
-  Serial.println("\nNavigate IMU - trasmettitore ESP-NOW");
+  Serial.println("\nNavigate - Giroscopio Esp-Now, versione " FW_VERSION);
 
   Wire.begin(PIN_SDA, PIN_SCL);
   Wire.setClock(400000);
