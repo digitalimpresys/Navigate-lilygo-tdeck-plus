@@ -137,31 +137,7 @@ Il firmware per **Heltec WiFi LoRa 32 V3 e V2 con GPS esterno** ha un repository
 
 ## Carte nautiche per la SD
 
-`tools/render_charts.py` disegna le tile delle carte a partire dai dati liberi di OpenStreetMap, con uno stile da carta nautica: canali, bassifondi e barene distinti, moli e dighe, fari e fanali con la loro caratteristica, boe e briccole. Produce `tiles/z/x/y.jpg`, da copiare nella radice della SD (vale per la T-Deck e per il nodo Heltec).
-
-Servono (scaricamenti liberi):
-
-- uno o più estratti `.osm.pbf` da download.geofabrik.de (per l'alto Adriatico: `italy/nord-est`, `slovenia`, `croatia`);
-- lo shapefile `land-polygons-split-4326` da osmdata.openstreetmap.de (la linea di costa come poligoni di terra);
-- le librerie Python `osmium`, `shapely`, `pyshp`, `pillow`.
-
-```
-python tools/render_charts.py extract --bbox 44.35,12.0,45.85,14.0 --pbf nord-est-latest.osm.pbf slovenia-latest.osm.pbf croatia-latest.osm.pbf --land land-polygons-split-4326/land_polygons.shp --cache adriatico.pkl
-python tools/render_charts.py preview --cache adriatico.pkl --zoom 14 --center 45.43,12.34 --size 4x3 --png prova.png
-python tools/render_charts.py render  --cache adriatico.pkl --zoom 8-16 --out nautical-tiles
-```
-
-Gli zoom bassi coprono tutta la zona; dal 14 in su vengono disegnate solo le tile vicine al mare, e quelle di solo mare aperto non vengono scritte (il plotter mostra lì lo stesso azzurro).
-
-Con `--jobs 4` le tile vengono disegnate da 4 processi insieme (Linux e macOS).
-
-### Carte di tutto l'Adriatico, pronte
-
-L'automazione GitHub **Carte Adriatico** (`.github/workflows/carte.yml`) scarica i dati e disegna le carte per sette zone: alto Adriatico (Trieste–Venezia–Ravenna, Slovenia, Istria ovest), Marche e Abruzzo fino a Pescara, Quarnaro, Dalmazia nord, Dalmazia centrale, Dubrovnik e Montenegro, Albania fino al canale d'Otranto. Le zone sono disegnate in parallelo, poi `tools/pack_tiles.py` le unisce e le divide in zip sotto i 2 GB, pubblicati nella release `carte-adriatico` con un'anteprima per zona.
-
-Per la SD: scaricare tutti i file `carte-adriatico-parteN.zip` e scompattarli nella radice della scheda. Si riavvia da Actions → Carte Adriatico → Run workflow (si può indicare solo alcune zone, per esempio `quarnaro dalmazia-nord`).
-
-**Non sono carte per la navigazione**: OpenStreetMap non contiene le profondità e i segnalamenti sono inseriti da volontari. Dati © OpenStreetMap contributors, licenza ODbL.
+Le carte per la SD (tile in stile nautico disegnate dai dati OpenStreetMap, pronte per tutto l'Adriatico) e gli strumenti per disegnarle hanno un repository proprio: [Navigate-carte](https://github.com/digitalimpresys/Navigate-carte). Lì c'è come scaricarle e metterle sulla scheda passo per passo, e come ridisegnarle. Prima erano in `tools/` e nel workflow "Carte Adriatico" di questo repository.
 
 ## Web app dal telefono
 
