@@ -33,7 +33,7 @@ Se il caricamento non si collega: tieni premuta la trackball (è il tasto BOOT),
 
 ## Bussola esterna (ESP-NOW)
 
-Un ESP32 con un sensore BNO08x (programma in `bussola-imu/trasmettitore_imu`) trasmette via ESP-NOW, sul canale WiFi 1, prora magnetica, sbandamento, beccheggio e velocità di accostata in frasi NMEA. Il T-Deck li riceve senza abbinamenti: basta che il trasmettitore sia acceso.
+Un ESP32 con un sensore BNO08x (il "Giroscopio Esp-Now": sorgente nel repository [Esp-Now](https://github.com/digitalimpresys/Esp-Now), cartella `giroscopio-bno08x`; si installa anche dalla pagina flasher Navigate) trasmette via ESP-NOW, sul canale WiFi 1, prora magnetica, sbandamento, beccheggio e velocità di accostata in frasi NMEA. Il T-Deck li riceve senza abbinamenti: basta che il trasmettitore sia acceso.
 
 **È facoltativa**: il plotter funziona in tutto anche senza, con la prora dalla rotta GPS. La bussola viene usata solo se viene rilevata, e compare nelle impostazioni (`Bussola:ok`, o `persa` se smette di trasmettere) solo dopo essere stata sentita. Con il WiFi del plotter acceso l'ascolto non costa nulla; con il WiFi spento la radio resta accesa per cercarla solo due minuti, e se non arriva nulla (o la bussola tace per due minuti) si spegne per risparmiare batteria fino al prossimo riavvio o alla prossima accensione/spegnimento del WiFi.
 

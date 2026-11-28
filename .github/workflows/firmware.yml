@@ -1,8 +1,8 @@
-# Compila il firmware del T-Deck Plus, del nodo Heltec (V3 e V2) e del trasmettitore ESP-NOW del giroscopio e prepara le immagini uniche per la pagina
+# Compila il firmware del T-Deck Plus e del nodo Heltec (V3 e V2) e prepara le immagini uniche per la pagina
 # flasher (Navplotter-Flasher): boot loader, tabella delle partizioni e applicazione uniti in un solo file
-# (tdeck-plus.bin, heltec-v3-node.bin, heltec-v2-node.bin, giroscopio-espnow.bin).
+# (tdeck-plus.bin, heltec-v3-node.bin, heltec-v2-node.bin).
 # Parte da sola a ogni modifica del firmware o della web app, oppure a mano dalla scheda Actions.
-name: Firmware T-Deck, Heltec e giroscopio
+name: Firmware T-Deck e Heltec
 
 on:
   workflow_dispatch:
@@ -15,7 +15,6 @@ on:
       - "platformio.ini"
       - "boards/**"
       - "navplotter-heltec/**"
-      - "bussola-imu/**"
       - ".github/workflows/firmware.yml"
 
 permissions:
@@ -34,7 +33,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: pio-${{ hashFiles('platformio.ini', 'navplotter-heltec/platformio.ini', 'bussola-imu/platformio.ini') }}
+          key: pio-${{ hashFiles('platformio.ini', 'navplotter-heltec/platformio.ini') }}
 
       - name: PlatformIO
         run: pip install platformio
@@ -43,7 +42,6 @@ jobs:
         run: |
           pio run -e T-Deck
           pio run -d navplotter-heltec -e heltec_wifi_lora_32_V3 -e heltec_wifi_lora_32_V2
-          pio run -d bussola-imu -e esp32dev
 
       - name: Immagini uniche per il flasher
         run: |
@@ -56,7 +54,6 @@ jobs:
           merge esp32s3 tdeck-plus.bin 0x0 .pio/build/T-Deck
           merge esp32s3 heltec-v3-node.bin 0x0 navplotter-heltec/.pio/build/heltec_wifi_lora_32_V3
           merge esp32 heltec-v2-node.bin 0x1000 navplotter-heltec/.pio/build/heltec_wifi_lora_32_V2
-          merge esp32 giroscopio-espnow.bin 0x1000 bussola-imu/.pio/build/esp32dev
           ls -l *.bin
 
       - uses: actions/upload-artifact@v4
