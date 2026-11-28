@@ -1,4 +1,4 @@
-# Compila il firmware del T-Deck Plus e prepara l'immagine unica per la pagina flasher (Navplotter-Flasher):
+# Compila il firmware del T-Deck Plus e prepara l'immagine unica per la pagina flasher (Navigate-Flasher):
 # boot loader, tabella delle partizioni e applicazione uniti in un solo file (tdeck-plus.bin).
 # Il nodo Heltec (V3 e V2) ha un repository proprio, Navigate-heltec-node, con il suo workflow.
 # Parte da sola a ogni modifica del firmware o della web app, oppure a mano dalla scheda Actions.
