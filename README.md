@@ -133,7 +133,7 @@ Ognuno ha il suo README. Si compilano e caricano dalla propria cartella con `pio
 
 ## Nodo Heltec con web app
 
-Il firmware per **Heltec WiFi LoRa 32 V3 e V2 con GPS esterno** ha un repository proprio: [Navigate-heltec-node](https://github.com/digitalimpresys/Navigate-heltec-node) (prima era nella cartella `navplotter-heltec/` di questo repository; la storia git è passata con lui). Fa lo stesso lavoro del plotter (GPS, traffico LoRa, mesh, allarme di abbordo) ma senza schermo cartografico, e mostra tutto su telefono o tablet tramite una web app servita dalla scheda via WiFi. Interfaccia in inglese e italiano. Il suo workflow compila `heltec-v3-node.bin` e `heltec-v2-node.bin` per la pagina flasher.
+Il firmware per **Heltec WiFi LoRa 32 V4, V3 e V2 con GPS** ha un repository proprio: [Navigate-heltec-node](https://github.com/digitalimpresys/Navigate-heltec-node) (prima era nella cartella `navplotter-heltec/` di questo repository; la storia git è passata con lui). Fa lo stesso lavoro del plotter (GPS, traffico LoRa, mesh, allarme di abbordo) ma senza schermo cartografico, e mostra tutto su telefono o tablet tramite una web app servita dalla scheda via WiFi. Interfaccia in inglese e italiano. Il suo workflow compila `heltec-v4-node.bin`, `heltec-v3-node.bin` e `heltec-v2-node.bin` per la pagina flasher.
 
 ## Carte nautiche per la SD
 
