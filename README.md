@@ -45,6 +45,14 @@ Un ESP32 con un sensore BNO08x (il "Giroscopio Esp-Now": sorgente nel repository
 - Dal monitor seriale `imu` stampa gli ultimi dati ricevuti; la web app trova i dati in `/api/state`, alla voce `att`.
 - **Limite**: ESP-NOW funziona solo sul canale in cui è la radio. La rete del plotter è sul canale 1, come la bussola; collegato alla WiFi di bordo il plotter segue invece il canale del router e la bussola non arriva (si torna alla rotta GPS). Con il WiFi spento la radio si accende solo per cercare la bussola (vedi sopra).
 
+## Modalità nodo (solo sistema)
+
+Per usare il T-Deck come nodo per telefono e tablet (app Navigate Core Junior o pagina web http://192.168.4.1): tasto **l**, o "l Modalità nodo" nelle impostazioni (al posto di "Centra su barca", che resta su `c` e sulla pressione della trackball). Lo schermo smette di disegnare la carta e mostra solo le informazioni di sistema: WiFi e indirizzo, quanti sono collegati, GPS, LoRa e barche (LoRa e AIS), bussola, ponte NMEA 2000, batteria, guardia all'ancora, messaggi da leggere, e gli allarmi in una fascia rossa. Così il plotter risponde subito al WiFi (mentre ridisegna la carta non serve le richieste) e consuma meno.
+
+- Lo schermo si spegne dopo 30 secondi senza tasti o tocchi; il primo tasto, tocco o scatto della trackball lo riaccende soltanto. Si riaccende da solo con un allarme di abbordo o d'ancora e con un messaggio in arrivo; suono e allarmi funzionano come sempre (`x` tacita).
+- Gli altri tasti funzionano come sempre (per esempio `m` per la carta, `q` per i messaggi); **l**, o un tocco sulla riga in basso, torna alla carta.
+- Resta salvata in `config.txt` (`nodeMode=1`): alla riaccensione il plotter riparte in modalità nodo.
+
 ## Ponte NMEA 2000: strumenti e navi AIS (ESP-NOW)
 
 Come il nodo Heltec dalla 0.15 ([Navigate-heltec-node](https://github.com/digitalimpresys/Navigate-heltec-node)): il "Ponte NMEA 2000" (repository [Esp-Now](https://github.com/digitalimpresys/Esp-Now), cartella `ponte-nmea2000`, installabile dalla pagina flasher) ascolta la rete NMEA 2000 di bordo senza trasmettere e manda via ESP-NOW, sullo stesso canale 1 della bussola, gli strumenti una volta al secondo e le navi AIS appena arrivano. Il T-Deck li riceve con la stessa ricezione della bussola, senza abbinamenti. File condivisi con il nodo Heltec, identici: `include/nav_n2k.h` e `include/nav_ais.h`.
@@ -77,6 +85,7 @@ La stessa stima di Navplotter-Linux (`include/nav_stima.h` è la traduzione riga
 | c | centra sulla barca e la segue (la barca resta al centro); spostando la mappa con la trackball si smette di seguirla |
 | a | waypoint sulla posizione della barca |
 | f | guardia all'ancora: dai fondo qui; con la guardia attiva, due volte entro tre secondi per salpare |
+| l | modalità nodo: solo le informazioni di sistema, schermo che si spegne da solo (di nuovo per tornare alla carta) |
 | x | durante un allarme: lo silenzia (ancora: cinque minuti) |
 | e | rinomina il waypoint o la rotta selezionati (nelle liste) |
 | d | elimina il waypoint o la rotta selezionati (nelle liste) |

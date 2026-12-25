@@ -147,7 +147,18 @@ bool followBoat = true;    // la mappa segue la barca tenendola al centro (tasto
 bool mapCenterSet = false; // false finché non c'è una configurazione o un primo fix GPS
 
 // Stato sistema
-enum AppState {MAP_VIEW, WAYPOINT_MGR, ROUTE_MGR, MENU, TEXT_INPUT, COMPASS_VIEW, TRAFFIC_VIEW, CHAT_VIEW};
+enum AppState {MAP_VIEW, WAYPOINT_MGR, ROUTE_MGR, MENU, TEXT_INPUT, COMPASS_VIEW, TRAFFIC_VIEW, CHAT_VIEW, NODE_VIEW};
+
+// Modalita' nodo: il T-Deck fa da nodo per telefono e tablet (app Navigate Core Junior o pagina web 192.168.4.1)
+// e lo schermo mostra solo le informazioni di sistema. Niente carta da disegnare: il plotter risponde subito al
+// WiFi e consuma meno. Lo schermo si spegne dopo NODE_SCREEN_OFF_MS senza tasti o tocchi e si riaccende da solo
+// con un allarme o un messaggio. Tasto l (o la voce nelle impostazioni) per entrare e uscire; resta salvata in
+// config.txt, quindi alla riaccensione il plotter riparte in modalita' nodo.
+#define NODE_SCREEN_OFF_MS 30000UL
+#define NODE_REFRESH_MS 2000UL
+bool nodeMode = false;
+bool screenOff = false;
+unsigned long lastInputMs = 0;
 AppState currentState = MAP_VIEW;
 
 // Popup e messaggi temporanei (al posto dei delay bloccanti della versione CYD)
@@ -470,6 +481,9 @@ void showMessage(const String& message);
 void editWaypoint(int index);
 void editRoute(int index);
 void goToState(AppState state);
+void toggleNodeMode();
+void drawNodePage();
+bool wakeScreen();
 void zoomIn();
 void zoomOut();
 void centerOnBoat();
@@ -529,6 +543,8 @@ void setup() {
 
   // Carica configurazione
   loadConfig();
+  lastInputMs = millis();
+  if(nodeMode) currentState = NODE_VIEW;   // salvata: riparte in modalita' nodo
   box.begin(sdOk, logDays); // scatola nera sulla SD
   updateScale();
   loadWaypointsFromSD();
@@ -773,7 +789,7 @@ void handleTouch() {
     y = constrain(y, 0, SCREEN_H - 1);
     if(!touchDown) {
       touchDown = true;
-      longPressFired = false;
+      longPressFired = wakeScreen();   // schermo spento: questo tocco lo riaccende e basta (niente tap ne' tocco lungo)
       touchStartMs = millis();
       touchStartX = x;
       touchStartY = y;
@@ -813,6 +829,7 @@ void handleKeypad() {
     if(c == 0x0D) c = '\n';
     else if(c == 0x08) c = '\b';
     Serial.printf("Tasto: %d\n", (int)c);
+    if(wakeScreen()) continue;   // con lo schermo spento il primo tasto lo riaccende soltanto
     processKey(c);
   }
 }
@@ -826,6 +843,7 @@ void handleTrackball() {
     if(v == trackballLast[i]) continue;
     trackballLast[i] = v;
     if(i == 4 && v == HIGH) continue; // solo la pressione, non il rilascio
+    if(wakeScreen()) continue;
 
     if(showRouteInfo) {
       showRouteInfo = false;
@@ -878,6 +896,12 @@ void processTap(int x, int y) {
   if(showRouteInfo) {
     showRouteInfo = false;
     requestRedraw();
+    return;
+  }
+
+  // Modalita' nodo: un tocco sulla riga in basso torna alla carta
+  if(currentState == NODE_VIEW) {
+    if(y >= SCREEN_H - 24) toggleNodeMode();
     return;
   }
 
@@ -1040,6 +1064,7 @@ void processKey(char c) {
     case 'k':
       if(currentState == ROUTE_MGR) routeAction(3);
       break;
+    case 'l': toggleNodeMode(); break;
     default: break;
   }
 }
@@ -1051,6 +1076,25 @@ void requestRedraw() {
 // Ridisegna quando qualcosa è cambiato, e comunque ogni secondo sulla mappa
 void updateDisplay() {
   unsigned long now = millis();
+
+  if(currentState == NODE_VIEW) {
+    // Si riaccende da solo per un allarme o un messaggio; si spegne dopo un po' senza tasti ne' tocchi
+    bool urgent = (alarmActive && !alarmSilenced) || (anchorAlarm && !anchorMuted) || msgAlertIndex >= 0;
+    if(screenOff && urgent) { lastInputMs = now; wakeScreen(); }
+    if(!screenOff && !urgent && messageUntil == 0 && now - lastInputMs > NODE_SCREEN_OFF_MS) {
+      screenOff = true;
+      digitalWrite(BOARD_TFT_BACKLIGHT, LOW);
+    }
+    if(screenOff) { needsRedraw = false; return; }   // schermo spento: niente da disegnare
+    // Solo testo: al massimo una volta al secondo, comunque ogni NODE_REFRESH_MS
+    if(now - lastMapRedraw < 1000) return;
+    if(!needsRedraw && now - lastMapRedraw < NODE_REFRESH_MS) return;
+    needsRedraw = false;
+    renderFrame();
+    display.pushSprite(0, 0);
+    lastMapRedraw = millis();
+    return;
+  }
 
   if(!needsRedraw && (currentState == MAP_VIEW || currentState == COMPASS_VIEW || currentState == TRAFFIC_VIEW || currentState == MENU || currentState == CHAT_VIEW) && !showRouteInfo) {
     if(currentState == MAP_VIEW && gps.location.isValid()) {
@@ -1108,10 +1152,13 @@ void renderFrame() {
     case TEXT_INPUT:
       drawTextInput();
       break;
+    case NODE_VIEW:
+      drawNodePage();
+      break;
   }
 
-  // Barra laterale uguale su tutte le pagine; la bussola invece è a tutto schermo
-  if(currentState != COMPASS_VIEW) drawMainUI();
+  // Barra laterale uguale su tutte le pagine; la bussola e la modalita' nodo invece sono a tutto schermo
+  if(currentState != COMPASS_VIEW && currentState != NODE_VIEW) drawMainUI();
 
   if(showRouteInfo) drawRouteInfoPopup();
   if(messageUntil != 0) drawMessage();
@@ -1217,7 +1264,7 @@ void handleMenuTouch(int x, int y) {
     case 2: toggleAlarmSound(); break;
     case 3: beep(BEEP_COUNT); break;
     case 4: goToState(TRAFFIC_VIEW); break;
-    case 5: centerOnBoat(); break;
+    case 5: toggleNodeMode(); break;   // la barca si centra anche con c o premendo la trackball
     case 6:
       saveConfig();
       showMessage("Configurazione salvata");
@@ -1379,7 +1426,7 @@ void drawSettingsMenu() {
   // Lo zoom è nella barra laterale; qui, sotto il nome, la spunta che autorizza a trasmettere la posizione
   const char* labels[MENU_ITEMS] = {"n Nome barca", sharePosition ? "[X] p Trasmetti pos." : "[ ] p Trasmetti pos.",
     alarmSound ? "[X] Allarme sonoro" : "[ ] Allarme sonoro", "Prova suono",
-    "t Barche vicine", "Centra su barca", "Salva configurazione", wifiOn ? "[X] WiFi" : "[ ] WiFi"};
+    "t Barche vicine", "l Modalita' nodo", "Salva configurazione", wifiOn ? "[X] WiFi" : "[ ] WiFi"};
   for(int i = 0; i < MENU_ITEMS; i++) {
     int bx = (i % 2 == 0) ? MENU_COL1 : MENU_COL2;
     int by = MENU_ROW_Y0 + (i / 2) * MENU_ROW_PITCH;
@@ -1530,7 +1577,136 @@ void drawTextInput() {
 void goToState(AppState state) {
   currentState = state;
   showRouteInfo = false;
+  lastInputMs = millis();
+  if(state != NODE_VIEW) wakeScreen();
   requestRedraw();
+}
+
+// Riaccende lo schermo spento dalla modalita' nodo; true se era spento (il tasto o il tocco che l'ha
+// riacceso non fa altro). Ogni tasto o tocco rimanda lo spegnimento.
+bool wakeScreen() {
+  lastInputMs = millis();
+  if(!screenOff) return false;
+  screenOff = false;
+  digitalWrite(BOARD_TFT_BACKLIGHT, HIGH);
+  needsRedraw = true;
+  lastMapRedraw = 0;
+  return true;
+}
+
+void toggleNodeMode() {
+  nodeMode = currentState != NODE_VIEW;
+  goToState(nodeMode ? NODE_VIEW : MAP_VIEW);
+  saveConfig();
+  showMessage(nodeMode ? "Modalita' nodo: solo sistema" : "Carta");
+}
+
+// La pagina della modalita' nodo: chi sono, come collegarsi, cosa arriva, allarmi
+void drawNodePage() {
+  const uint16_t BG = BLACK, DIM = 0x8410, OK = TFT_GREEN, BAD = TFT_ORANGE;
+  display.fillSprite(BG);
+  display.setTextSize(2);
+  drawText(String("NAVIGATE ") + boatName, 6, 4, 0, WHITE, BG);
+  display.setTextSize(1);
+  drawText("MODALITA' NODO", SCREEN_W - 6 - display.textWidth("MODALITA' NODO"), 9, 0, TFT_CYAN, BG);
+
+  int y = 28;
+  auto line = [&](const char* label, const String& text, uint16_t color) {
+    display.setTextColor(DIM, BG);
+    display.setCursor(6, y);
+    display.print(label);
+    display.setTextColor(color, BG);
+    display.setCursor(70, y);
+    display.print(text);
+    y += 14;
+  };
+  char b[96];
+
+  // Come collegarsi: WiFi del plotter (e indirizzo), oppure WiFi di bordo
+  if(!wifiRunning) line("WIFI", "spento (tasto s per accenderlo)", BAD);
+  else {
+    snprintf(b, sizeof(b), "%s  pw %s", apSsid.c_str(), wifiPass);
+    line("WIFI", b, WHITE);
+    snprintf(b, sizeof(b), "http://192.168.4.1   %d collegati", WiFi.softAPgetStationNum());
+    line("", b, OK);
+    if(staConnected()) { snprintf(b, sizeof(b), "bordo %s  %s.local", WiFi.localIP().toString().c_str(), hostName.c_str()); line("", b, OK); }
+  }
+
+  // GPS
+  bool fix = gps.location.isValid() && gps.location.age() < 5000;
+  if(!gpsBaud) line("GPS", "non trovato", BAD);
+  else if(!fix) { snprintf(b, sizeof(b), "in attesa del fix, %d sat", gps.satellites.isValid() ? (int)gps.satellites.value() : 0); line("GPS", b, BAD); }
+  else {
+    snprintf(b, sizeof(b), "fix, %d sat  %.1f kt %03d%c", gps.satellites.isValid() ? (int)gps.satellites.value() : 0,
+      gps.speed.isValid() ? gps.speed.knots() : 0.0, (int)lround(boatHeading()) % 360, DEG_CHAR);
+    line("GPS", b, OK);
+    line("", formatCoordinate(gps.location.lat(), true) + "  " + formatCoordinate(gps.location.lng(), false), WHITE);
+  }
+
+  // Radio e barche
+  int lora = 0, ais = 0;
+  for(const auto& t : targets) if(millis() - t.lastSeen <= t.staleMs) lora++;
+  for(const auto& t : aisTargets) if(t.hasPos && millis() - t.lastSeen <= t.staleMs) ais++;
+  snprintf(b, sizeof(b), "%s %.3f MHz  TX %lu RX %lu%s", loraOk ? "ok" : "NON VA", loraFreq, (unsigned long)loraTxCount,
+    (unsigned long)loraRxCount, sharePosition ? "" : "  NASCOSTA");
+  line("LORA", b, loraOk ? WHITE : BAD);
+  snprintf(b, sizeof(b), "%d LoRa%s", lora, n2kHeard() ? "" : "");
+  if(n2kHeard()) snprintf(b + strlen(b), sizeof(b) - strlen(b), ", %d AIS", ais);
+  line("BARCHE", b, WHITE);
+
+  // Bussola e ponte NMEA 2000 (facoltativi: solo se sentiti)
+  ImuData imu = imuSnapshot();
+  if(imuDetected(imu)) {
+    if(imuFresh(imu)) snprintf(b, sizeof(b), "ok, prora %03d%c M, cal %u/3", (int)lround(imu.hdgMag) % 360, DEG_CHAR, imu.cal);
+    else snprintf(b, sizeof(b), "persa");
+    line("BUSSOLA", b, imuFresh(imu) ? OK : BAD);
+  }
+  if(n2kHeard()) {
+    if(n2kAlive()) {
+      snprintf(b, sizeof(b), "ok");
+      if(n2kFresh(n2k.depth)) snprintf(b + strlen(b), sizeof(b) - strlen(b), "  prof %.1f m", n2k.depth.v);
+      if(n2kFresh(n2k.tws)) snprintf(b + strlen(b), sizeof(b) - strlen(b), "  vento %.0f kt", n2k.tws.v);
+      else if(n2kFresh(n2k.aws)) snprintf(b + strlen(b), sizeof(b) - strlen(b), "  vento app %.0f kt", n2k.aws.v);
+    } else snprintf(b, sizeof(b), "perso");
+    line("NMEA 2000", b, n2kAlive() ? OK : BAD);
+  }
+
+  // Batteria, SD, guardia all'ancora
+  float volts = batteryVolts();
+  if(volts < 2.5) snprintf(b, sizeof(b), "non collegata   SD %s", sdOk ? "ok" : "assente");
+  else snprintf(b, sizeof(b), "%.2f V (%d%%)%s   SD %s", volts, batteryPercent(volts), volts > 4.25 ? " in carica" : "", sdOk ? "ok" : "assente");
+  line("BATTERIA", b, volts >= 2.5 && batteryPercent(volts) < 20 ? BAD : WHITE);
+  if(anchorOn) {
+    if(anchorDistM >= 0) snprintf(b, sizeof(b), "guardia attiva  %.0f / %u m", anchorDistM, anchorRadiusM);
+    else snprintf(b, sizeof(b), "guardia attiva  -- / %u m", anchorRadiusM);
+    line("ANCORA", b, anchorAlarm ? TFT_RED : OK);
+  }
+  int unread = 0;
+  for(const auto& m : chatMessages) if(m.unread) unread++;
+  if(unread) { snprintf(b, sizeof(b), "%d da leggere (tasto q)", unread); line("MESSAGGI", b, TFT_YELLOW); }
+
+  // Allarmi in una fascia rossa, sopra la riga in basso
+  const Target* worst = nullptr;
+  bool worstAis = false;
+  for(const auto& t : targets) if(t.alarm && (!worst || t.tcpaS < worst->tcpaS)) worst = &t;
+  for(const auto& t : aisTargets) if(t.hasPos && t.alarm && (!worst || t.tcpaS < worst->tcpaS)) { worst = &t; worstAis = true; }
+  int ay = SCREEN_H - 24 - 18;
+  if(worst) {
+    snprintf(b, sizeof(b), "ABBORDO %.14s %.2fNM %d:%02d%s", targetName(*worst, worstAis), worst->cpaNm, (int)worst->tcpaS / 60,
+      (int)worst->tcpaS % 60, alarmSilenced ? " (muto)" : " x=muto");
+    display.fillRect(0, ay, SCREEN_W, 16, TFT_RED);
+    drawText(b, SCREEN_W / 2, ay + 8, 2, WHITE, TFT_RED);
+    ay -= 18;
+  }
+  if(anchorAlarm) {
+    snprintf(b, sizeof(b), anchorGpsLost ? "ANCORA: GPS PERSO%s" : "ANCORA: LA BARCA ARA%s", anchorMuted ? " (muto)" : " x=muto");
+    display.fillRect(0, ay, SCREEN_W, 16, TFT_RED);
+    drawText(b, SCREEN_W / 2, ay + 8, 2, WHITE, TFT_RED);
+  }
+
+  // Riga in basso: come uscire
+  display.fillRect(0, SCREEN_H - 22, SCREEN_W, 22, 0x2104);
+  drawText("l o tocco qui = carta   schermo spento dopo 30 s", SCREEN_W / 2, SCREEN_H - 11, 2, DIM, 0x2104);
 }
 
 void zoomIn() {
@@ -1580,6 +1756,7 @@ void saveConfig() {
     configFile.printf("anchorR=%u\n", anchorRadiusM);
     configFile.printf("trackShow=%d\n", trackShow ? 1 : 0);
     configFile.printf("wifiOn=%d\n", wifiOn ? 1 : 0);
+    configFile.printf("nodeMode=%d\n", nodeMode ? 1 : 0);
     configFile.printf("wifiPass=%s\n", wifiPass);
     configFile.printf("webTiles=%d\n", webTiles);
     configFile.printf("webNet=%d\n", webNet);
@@ -1626,6 +1803,8 @@ void loadConfig() {
         boatName[BOAT_NAME_LEN - 1] = '\0';
       } else if(line.startsWith("sharePosition=")) {
         sharePosition = line.substring(14).toInt() != 0;
+      } else if(line.startsWith("nodeMode=")) {
+        nodeMode = line.substring(9).toInt() != 0;
       } else if(line.startsWith("wifiOn=")) {
         wifiOn = line.substring(7).toInt() != 0;
       } else if(line.startsWith("wifiPass=")) {
