@@ -1662,8 +1662,8 @@ void drawNodePage() {
   }
   if(wifiRunning) {
     unsigned long ago = lastStateMs ? (millis() - lastStateMs) / 1000 : 0;
-    if(lastStateMs) snprintf(b, sizeof(b), "app %lu richieste, ultima %lus fa  ciclo max %lums %s", stateRequests, ago, loopMaxShownMs, loopMaxShownStep);
-    else snprintf(b, sizeof(b), "app: nessuna richiesta  ciclo max %lums %s", loopMaxShownMs, loopMaxShownStep);
+    if(lastStateMs) snprintf(b, sizeof(b), "app %lu ric. (%lus fa)  ciclo %lums %s", stateRequests, ago, loopMaxShownMs, loopMaxShownStep);
+    else snprintf(b, sizeof(b), "app: nessuna ric.  ciclo %lums %s", loopMaxShownMs, loopMaxShownStep);
     line("RETE", b, loopMaxShownMs > 1500 ? BAD : DIM);
   }
 
