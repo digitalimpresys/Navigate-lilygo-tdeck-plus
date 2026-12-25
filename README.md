@@ -45,6 +45,15 @@ Un ESP32 con un sensore BNO08x (il "Giroscopio Esp-Now": sorgente nel repository
 - Dal monitor seriale `imu` stampa gli ultimi dati ricevuti; la web app trova i dati in `/api/state`, alla voce `att`.
 - **Limite**: ESP-NOW funziona solo sul canale in cui è la radio. La rete del plotter è sul canale 1, come la bussola; collegato alla WiFi di bordo il plotter segue invece il canale del router e la bussola non arriva (si torna alla rotta GPS). Con il WiFi spento la radio si accende solo per cercare la bussola (vedi sopra).
 
+## Ponte NMEA 2000: strumenti e navi AIS (ESP-NOW)
+
+Come il nodo Heltec dalla 0.15 ([Navigate-heltec-node](https://github.com/digitalimpresys/Navigate-heltec-node)): il "Ponte NMEA 2000" (repository [Esp-Now](https://github.com/digitalimpresys/Esp-Now), cartella `ponte-nmea2000`, installabile dalla pagina flasher) ascolta la rete NMEA 2000 di bordo senza trasmettere e manda via ESP-NOW, sullo stesso canale 1 della bussola, gli strumenti una volta al secondo e le navi AIS appena arrivano. Il T-Deck li riceve con la stessa ricezione della bussola, senza abbinamenti. File condivisi con il nodo Heltec, identici: `include/nav_n2k.h` e `include/nav_ais.h`.
+
+- **Navi AIS**: sulla carta in viola, triangolo orientato sulla prua (o sulla rotta) con il vettore della velocità e il nome; nella pagina barche vicine (`t`) sotto le barche LoRa. Stesso calcolo di avvicinamento e stesso allarme di abbordo delle barche LoRa, tacitazione compresa; a una nave AIS non si scrive (niente pulsante "v SCRIVI"). Fino a 40 navi; una nave non più sentita da 10 minuti esce.
+- **Strumenti**: nella pagina bussola, quando c'è posto, profondità, velocità sull'acqua e vento (reale se c'è, altrimenti apparente).
+- **App e web app**: in `/api/state` i blocchi `n2k` (strumenti, solo quelli freschi da 10 secondi; `null` se il ponte non si è mai sentito) e `ais` (navi con posizione, distanza, CPA, allarme), con gli stessi campi del nodo Heltec: l'app Navigate Core Junior li mostra anche collegata al T-Deck.
+- Sulla seriale `n2k` dice cosa arriva dal ponte. Stesso limite della bussola: con il plotter sulla WiFi di bordo la radio segue il canale del router e il ponte non arriva.
+
 ## Stima senza GPS e scatola nera
 
 La stessa stima di Navplotter-Linux (`include/nav_stima.h` è la traduzione riga per riga di `navplotter/stima.py`, con gli stessi numeri): un filtro di Kalman segue il GPS "in ombra" e, quando il fix manca da 5 secondi, porta avanti la barca con l'ultima rotta e velocità. Con la bussola segue anche le virate (conta solo quanto gira la prua: declinazione e bussola montata storta non contano). Dopo 30 minuti, o quando l'incertezza supera le 2 miglia, la stima viene dichiarata non affidabile.

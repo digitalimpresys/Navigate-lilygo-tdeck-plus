@@ -22,6 +22,7 @@
 #include "nav_quiet.h"
 #include "nav_track.h"
 #include "nav_imu.h"
+#include "nav_n2k.h"
 #include "nav_stima.h"
 #include "nav_blackbox.h"
 #include <algorithm>
@@ -225,6 +226,29 @@ struct Target {
 
 SX1262 radio = new Module(BOARD_RADIO_CS, BOARD_RADIO_DIO1, BOARD_RADIO_RST, BOARD_RADIO_BUSY);
 std::vector<Target> targets;
+
+// An AIS ship from the NMEA 2000 bridge (nav_n2k.h, nav_ais.h), as on the Heltec node (Navigate-heltec-node 0.15):
+// the same approach and alarm as a LoRa boat (id = MMSI), with the AIS data on top. Kept apart from the LoRa
+// boats: no messages, no relay. On the screen in purple, with the ship's name.
+#define MAX_AIS 40
+#define AIS_STALE_MS 210000UL    // class A at anchor and class B report every three minutes
+#define AIS_EXPIRE_MS 600000UL
+struct AisTarget : Target {
+  char aisName[21] = "", callsign[8] = "";
+  uint8_t shipType = 0;
+  bool classB = false, hasPos = false;
+  float hdg = NAN;
+  bool sogValid = false, cogValid = false;
+  uint16_t length = 0, beam = 0;
+};
+std::vector<AisTarget> aisTargets;
+uint32_t aisMessages = 0;
+// The name shown for a target: the AIS name, or the MMSI; the LoRa name for a LoRa boat
+const char* targetName(const Target& t, bool ais) {
+  if(!ais) return t.name;
+  const AisTarget& a = static_cast<const AisTarget&>(t);
+  return a.aisName[0] ? a.aisName : a.name;
+}
 bool loraOk = false;
 float loraFreq = LORA_FREQ_DEFAULT;
 volatile bool loraIrq = false;
@@ -516,6 +540,7 @@ void setup() {
   initLoRa();
   initSound();
   if(wifiOn) startWifi();
+  n2kBegin(); // ponte NMEA 2000 (strumenti e navi AIS): arriva dalla stessa ricezione ESP-NOW della bussola
   imuBegin(); // bussola esterna via ESP-NOW
   if(alarmSound) beep(1); // conferma che l'altoparlante funziona
 
@@ -537,6 +562,7 @@ void loop() {
   handleSound();
   handleNetwork();
   imuLoop();
+  n2kLoop();
   if(wifiRunning) webServer.handleClient();
 
   // Il messaggio temporaneo è scaduto: ridisegna senza
@@ -2428,6 +2454,16 @@ void drawCompassPage() {
     snprintf(buf, sizeof(buf), "%+.0f%c/min", imu.rot, DEG_CHAR);
     row("VEL.ACCOSTATA", buf, WHITE);
   }
+  // Strumenti NMEA 2000 dal ponte ESP-NOW, finche' c'e' posto: profondita', velocita' sull'acqua, vento
+  if(y <= SCREEN_H - 28 && n2kFresh(n2k.depth)) { snprintf(buf, sizeof(buf), "%.1f m", n2k.depth.v); row("PROFONDITA'", buf, n2k.depth.v < 3 ? TFT_ORANGE : TFT_CYAN); }
+  if(y <= SCREEN_H - 28 && n2kFresh(n2k.stw)) { snprintf(buf, sizeof(buf), "%.1f kt", n2k.stw.v); row("VEL. ACQUA", buf, TFT_CYAN); }
+  if(y <= SCREEN_H - 28 && n2kFresh(n2k.tws) && n2kFresh(n2k.twa)) {
+    snprintf(buf, sizeof(buf), "%.0f kt %.0f%c", n2k.tws.v, n2k.twa.v > 180 ? 360 - n2k.twa.v : n2k.twa.v, DEG_CHAR);
+    row("VENTO REALE", buf, TFT_CYAN);
+  } else if(y <= SCREEN_H - 28 && n2kFresh(n2k.aws) && n2kFresh(n2k.awa)) {
+    snprintf(buf, sizeof(buf), "%.0f kt %.0f%c", n2k.aws.v, n2k.awa.v > 180 ? 360 - n2k.awa.v : n2k.awa.v, DEG_CHAR);
+    row("VENTO APPARENTE", buf, TFT_CYAN);
+  }
 
   display.setTextSize(1);
   display.setTextColor(DIM, BG);
@@ -2647,6 +2683,125 @@ void updateTargetCpa(Target& t) {
   if(isQuiet(t.id)) t.alarm = false;
 }
 
+// A decoded AIS message (nav_n2k.h calls it from the loop): adds or updates the ship
+static void aisClean(char* s) {
+  for(; *s; s++) if((unsigned char)*s < 32 || *s == '"' || *s == '\\') *s = ' ';
+}
+static void aisReceived(const AisMsg& m) {
+  aisMessages++;
+  AisTarget* t = nullptr;
+  for(auto& a : aisTargets) if(a.id == m.mmsi) { t = &a; break; }
+  if(!t) {
+    if(!m.hasPos && !m.hasName && !m.hasStatic) return;
+    if((int)aisTargets.size() >= MAX_AIS) {
+      // Full: the ship heard least recently makes room
+      auto oldest = aisTargets.begin();
+      for(auto it = aisTargets.begin(); it != aisTargets.end(); ++it) if(it->lastSeen < oldest->lastSeen) oldest = it;
+      aisTargets.erase(oldest);
+    }
+    aisTargets.emplace_back();
+    t = &aisTargets.back();
+    t->id = m.mmsi;
+    snprintf(t->name, sizeof(t->name), "%lu", (unsigned long)m.mmsi);
+    t->staleMs = AIS_STALE_MS;
+    t->expireMs = AIS_EXPIRE_MS;
+    t->lastSeen = millis();   // a ship known only by its static data expires like the others
+  }
+  if(m.classB) t->classB = true;
+  if(m.hasName) { strlcpy(t->aisName, m.name, sizeof(t->aisName)); aisClean(t->aisName); }
+  if(m.callsign[0]) { strlcpy(t->callsign, m.callsign, sizeof(t->callsign)); aisClean(t->callsign); }
+  if(m.hasStatic) {
+    t->shipType = m.shipType;
+    if(m.length) t->length = m.length;
+    if(m.beam) t->beam = m.beam;
+  }
+  if(m.hasPos) {
+    t->hasPos = true;
+    t->lat = m.lat;
+    t->lon = m.lon;
+    t->sogValid = !isnan(m.sog);
+    t->cogValid = !isnan(m.cog);
+    t->sog = t->sogValid ? m.sog : 0;
+    t->cog = t->cogValid ? m.cog : (isnan(m.hdg) ? 0 : m.hdg);   // for the approach: the heading if there is no course
+    t->hdg = m.hdg;
+    t->lastSeen = millis();
+    updateTargetCpa(*t);
+  }
+}
+
+// NMEA 2000 instruments from the bridge (nav_n2k.h), as the Heltec node gives them: knots, degrees, metres, °C,
+// hPa, volts. Only the values heard in the last ten seconds; null if the bridge has never been heard.
+String n2kJson() {
+  if(!n2kHeard()) return "null";
+  String j;
+  j.reserve(320);
+  char b[64];
+  snprintf(b, sizeof(b), "{\"ok\":%s,\"age\":%lu,\"rate\":%lu", n2kAlive() ? "true" : "false",
+           (unsigned long)max(0L, (long)(millis() - n2k.lastMs)) / 1000, (unsigned long)n2k.rate);
+  j += b;
+  auto add = [&](const char* k, const N2kVal& x, int dec) {
+    if(!n2kFresh(x)) return;
+    snprintf(b, sizeof(b), ",\"%s\":%.*f", k, dec, x.v);
+    j += b;
+  };
+  add("depth", n2k.depth, 1);
+  add("stw", n2k.stw, 2);
+  add("aws", n2k.aws, 1);
+  add("awa", n2k.awa, 0);
+  add("tws", n2k.tws, 1);
+  add("twa", n2k.twa, 0);
+  // True wind direction: from the bridge, or the true wind angle plus our own heading (compass, magnetic; else GPS course)
+  if(n2kFresh(n2k.twd)) {
+    add("twd", n2k.twd, 0);
+    j += n2k.twdMag ? ",\"twdMag\":true" : ",\"twdMag\":false";
+  } else if(n2kFresh(n2k.twa)) {
+    bool fromImu = false;
+    float h = shipHeading(&fromImu);
+    if(fromImu || courseKnown) {
+      float d = fmodf(h + n2k.twa.v, 360.0f);
+      if(d < 0) d += 360.0f;
+      snprintf(b, sizeof(b), ",\"twd\":%.0f,\"twdMag\":%s", d, fromImu ? "true" : "false");
+      j += b;
+    }
+  }
+  add("waterTemp", n2k.waterTemp, 1);
+  add("airTemp", n2k.airTemp, 1);
+  add("pressure", n2k.pressure, 1);
+  add("battery", n2k.battery, 2);
+  j += "}";
+  return j;
+}
+
+// AIS ships with a position: distance, bearing and approach as for the LoRa boats (same fields as the Heltec node)
+void aisJson(String& json) {
+  json += "[";
+  bool first = true;
+  char buf[420];
+  bool fix = gps.location.isValid();
+  for(const auto& t : aisTargets) {
+    if(!t.hasPos) continue;
+    char hdg[8], sog[12], cog[12];
+    if(isnan(t.hdg)) strcpy(hdg, "null"); else snprintf(hdg, sizeof(hdg), "%.0f", t.hdg);
+    if(t.sogValid) snprintf(sog, sizeof(sog), "%.1f", t.sog); else strcpy(sog, "null");
+    if(t.cogValid) snprintf(cog, sizeof(cog), "%.1f", t.cog); else strcpy(cog, "null");
+    double nm = 0, brg = 0;
+    if(fix) {
+      nm = TinyGPSPlus::distanceBetween(gps.location.lat(), gps.location.lng(), t.lat, t.lon) / 1852.0;
+      brg = TinyGPSPlus::courseTo(gps.location.lat(), gps.location.lng(), t.lat, t.lon);
+    }
+    snprintf(buf, sizeof(buf),
+      "%s{\"mmsi\":%lu,\"name\":\"%s\",\"call\":\"%s\",\"shipType\":%u,\"cls\":\"%s\",\"len\":%u,\"beam\":%u,"
+      "\"lat\":%.6f,\"lon\":%.6f,\"sog\":%s,\"cog\":%s,\"hdg\":%s,\"age\":%lu,\"stale\":%s,\"dist\":%.3f,\"brg\":%.0f,"
+      "\"cpaValid\":%s,\"cpa\":%.3f,\"tcpa\":%.0f,\"alarm\":%s,\"muted\":%s}",
+      first ? "" : ",", (unsigned long)t.id, t.aisName, t.callsign, t.shipType, t.classB ? "B" : "A", t.length, t.beam,
+      t.lat, t.lon, sog, cog, hdg, (millis() - t.lastSeen) / 1000, millis() - t.lastSeen > t.staleMs ? "true" : "false",
+      nm, brg, t.cpaValid ? "true" : "false", t.cpaNm, t.tcpaS, t.alarm ? "true" : "false", t.muted ? "true" : "false");
+    json += buf;
+    first = false;
+  }
+  json += "]";
+}
+
 // ============================================
 // ALLARME SONORO
 // ============================================
@@ -2733,6 +2888,7 @@ void checkAlarms() {
   }
 
   const Target* worst = nullptr;
+  bool worstAis = false;
   bool allMuted = true;
   for(auto& t : targets) {
     updateTargetCpa(t);
@@ -2741,10 +2897,22 @@ void checkAlarms() {
     if(t.alarm && !t.muted) allMuted = false;
     if(t.alarm && (!worst || t.tcpaS < worst->tcpaS)) worst = &t;
   }
+  // Navi AIS dal ponte NMEA 2000: stesso avvicinamento e stesso allarme; quelle non piu' sentite escono
+  for(auto it = aisTargets.begin(); it != aisTargets.end(); ) {
+    if(millis() - it->lastSeen > it->expireMs) it = aisTargets.erase(it);
+    else ++it;
+  }
+  for(auto& t : aisTargets) {
+    if(!t.hasPos) continue;
+    updateTargetCpa(t);
+    if(t.muted && millis() - t.mutedAt > ALARM_MUTE_MS) t.muted = false;
+    if(t.alarm && !t.muted) allMuted = false;
+    if(t.alarm && (!worst || t.tcpaS < worst->tcpaS)) { worst = &t; worstAis = true; }
+  }
   alarmSilenced = worst && allMuted;
   if(worst && !alarmActive) {
     nextAlarmBurst = millis();
-    if(currentState != MAP_VIEW) showMessage(String("ABBORDO: ") + worst->name);
+    if(currentState != MAP_VIEW) showMessage(String("ABBORDO: ") + targetName(*worst, worstAis));
   }
   alarmActive = worst != nullptr;
 }
@@ -2756,7 +2924,16 @@ void silenceAlarm() {
   for(const auto& t : targets) {
     if(t.alarm && !t.muted) allMuted = false;
   }
+  for(const auto& t : aisTargets) {
+    if(t.alarm && !t.muted) allMuted = false;
+  }
   for(auto& t : targets) {
+    if(t.alarm) {
+      t.muted = !allMuted;
+      t.mutedAt = millis();
+    }
+  }
+  for(auto& t : aisTargets) {
     if(t.alarm) {
       t.muted = !allMuted;
       t.mutedAt = millis();
@@ -2919,9 +3096,35 @@ void toggleAlarmSound() {
 // Le altre barche sulla mappa: triangolo vuoto orientato, vettore di rotta e nome
 void drawTargets() {
   const Target* worst = nullptr;
+  bool worstAis = false;
+  // Navi AIS (ponte NMEA 2000): viola, triangolo stretto orientato sulla prua (o sulla rotta), col nome
+  for(auto& t : aisTargets) {
+    if(!t.hasPos) continue;
+    updateTargetCpa(t);
+    if(t.alarm && (!worst || t.tcpaS < worst->tcpaS)) { worst = &t; worstAis = true; }
+    int x = lonToPixel(t.lon), y = latToPixel(t.lat);
+    if(x < 0 || x >= MAP_W || y < 0 || y >= MAP_H) continue;
+    bool stale = millis() - t.lastSeen > t.staleMs;
+    uint16_t color = t.alarm ? TFT_RED : stale ? TFT_DARKGREY : TFT_PURPLE;
+    float rad = radians(isnan(t.hdg) ? t.cog : t.hdg);
+    if(!stale && t.sogValid && t.sog >= 0.3) {
+      float len = t.sog * 0.514444 * 180.0 / zoomLevel;
+      if(len > 50) len = 50;
+      float cr = radians(t.cog);
+      display.drawLine(x, y, x + len * sin(cr), y - len * cos(cr), color);
+    }
+    int x1 = x + 12 * sin(rad), y1 = y - 12 * cos(rad);
+    int x2 = x + 8 * sin(rad + 2.7), y2 = y - 8 * cos(rad + 2.7);
+    int x3 = x + 8 * sin(rad - 2.7), y3 = y - 8 * cos(rad - 2.7);
+    display.fillTriangle(x1, y1, x2, y2, x3, y3, WHITE);
+    display.drawTriangle(x1, y1, x2, y2, x3, y3, color);
+    display.drawTriangle(x1, y1 + 1, x2, y2 + 1, x3, y3 + 1, color);
+    display.setTextSize(1);
+    drawText(String(targetName(t, true)).substring(0, 14), x, y + 13, 1, color, WHITE);
+  }
   for(auto& t : targets) {
     updateTargetCpa(t);
-    if(t.alarm && (!worst || t.tcpaS < worst->tcpaS)) worst = &t;
+    if(t.alarm && (!worst || t.tcpaS < worst->tcpaS)) { worst = &t; worstAis = false; }
 
     int x = lonToPixel(t.lon), y = latToPixel(t.lat);
     if(x < 0 || x >= MAP_W || y < 0 || y >= MAP_H) continue;
@@ -2979,13 +3182,13 @@ void drawTargets() {
   // Allarme di abbordo: fascia rossa in alto con la barca più vicina nel tempo
   if(worst) {
     char buf[48];
-    snprintf(buf, sizeof(buf), "ABBORDO %s %.2fNM %d:%02d%s", worst->name, worst->cpaNm, (int)worst->tcpaS / 60, (int)worst->tcpaS % 60,
+    snprintf(buf, sizeof(buf), "ABBORDO %.14s %.2fNM %d:%02d%s", targetName(*worst, worstAis), worst->cpaNm, (int)worst->tcpaS / 60, (int)worst->tcpaS % 60,
       !alarmSound ? "" : alarmSilenced ? " (muto)" : " x=muto");
     display.fillRect(0, 0, MAP_W, 16, TFT_RED);
     display.setTextSize(1);
     drawText(buf, MAP_W / 2, 8, 2, WHITE, TFT_RED);
-    // Sotto la fascia, a destra: scrivi un messaggio alla barca in allarme (tasto v o tocco)
-    drawButton(WARN_BTN_X, WARN_BTN_Y, WARN_BTN_W, WARN_BTN_H, "v SCRIVI", true);
+    // Sotto la fascia, a destra: scrivi un messaggio alla barca in allarme (tasto v o tocco); a una nave AIS no
+    if(!worstAis) drawButton(WARN_BTN_X, WARN_BTN_Y, WARN_BTN_W, WARN_BTN_H, "v SCRIVI", true);
   }
 }
 
@@ -3026,6 +3229,25 @@ void drawTrafficPage() {
     else display.print("  nessun avvicinamento");
     if(t.relayed) display.printf("  %lus fa  ripetuta", (millis() - t.lastSeen) / 1000);
     else display.printf("  %lus fa  %.0fdBm", (millis() - t.lastSeen) / 1000, t.rssi);
+    y += 26;
+  }
+
+  // Navi AIS dal ponte NMEA 2000, sotto le barche LoRa (solo da vedere: niente messaggi)
+  for(auto& t : aisTargets) {
+    if(!t.hasPos) continue;
+    if(y > SCREEN_H - 50) break;
+    bool stale = millis() - t.lastSeen > t.staleMs;
+    display.setTextColor(t.alarm ? TFT_RED : stale ? TFT_DARKGREY : TFT_PURPLE, WHITE);
+    display.setCursor(5, y);
+    display.printf("AIS %-14.14s %4.1fkt %03d%c", targetName(t, true), t.sog, (int)lround(t.cog) % 360, DEG_CHAR);
+    if(gps.location.isValid()) {
+      double nm = TinyGPSPlus::distanceBetween(gps.location.lat(), gps.location.lng(), t.lat, t.lon) / 1852.0;
+      display.printf(" %.2fNM", nm);
+    }
+    display.setCursor(5, y + 10);
+    if(t.cpaValid) display.printf("    CPA %.2fNM fra %d:%02d", t.cpaNm, (int)t.tcpaS / 60, (int)t.tcpaS % 60);
+    else display.print("    nessun avvicinamento");
+    display.printf("  %lus fa", (millis() - t.lastSeen) / 1000);
     y += 26;
   }
 
@@ -3209,6 +3431,11 @@ void handleSerialCommands() {
       trackNew(); Serial.println("Track: nuovo tracciato");
     } else if(line == "msgjson") {
       Serial.println(String("MSGJSON ") + msgListJson());
+    } else if(line == "n2k") {
+      Serial.printf("Ponte NMEA 2000: %s, %lu pacchetti, %lu errati, %lu msg/s al ponte; AIS %lu frasi, %lu messaggi, %lu errati, %d navi\n",
+        n2kHeard() ? (n2kAlive() ? "ok" : "perso") : "mai sentito", (unsigned long)n2k.packets, (unsigned long)n2k.bad, (unsigned long)n2k.rate,
+        (unsigned long)aisDecoder.sentences, (unsigned long)aisDecoder.messages, (unsigned long)aisDecoder.bad, (int)aisTargets.size());
+      Serial.printf("  %s\n", n2kJson().c_str());
     } else if(line == "imu") {
       ImuData d = imuSnapshot();
       bool fromImu = false;
@@ -3371,6 +3598,10 @@ void webPostMute() {
     if(!on) t.muted = false;
     else if(t.alarm) { t.muted = true; t.mutedAt = millis(); any = true; }
   }
+  for(auto& t : aisTargets) {
+    if(!on) t.muted = false;
+    else if(t.alarm) { t.muted = true; t.mutedAt = millis(); any = true; }
+  }
   alarmSilenced = on && any;
   if(alarmSilenced) beepsLeft = 0;
   requestRedraw();
@@ -3379,7 +3610,7 @@ void webPostMute() {
 
 void webState() {
   String json;
-  json.reserve(600 + targets.size() * 270);
+  json.reserve(1600 + targets.size() * 270 + aisTargets.size() * 320);
   char buf[340];
   // Un fix vecchio non e' un fix: senza dati da 5 s la web app mostra la stima (blocco "dr"), non l'ultimo punto
   bool fix = gps.location.isValid() && gps.location.age() < 5000;
@@ -3409,10 +3640,12 @@ void webState() {
     json += buf;
     first = false;
   }
+  bool worstAis = false;
+  for(const auto& t : aisTargets) if(t.hasPos && t.alarm && (!worst || t.tcpaS < worst->tcpaS)) { worst = &t; worstAis = true; }
   snprintf(buf, sizeof(buf),
     "],\"alarm\":%s,\"alarmName\":\"%s\",\"lora\":{\"ok\":%s,\"tx\":%lu,\"rx\":%lu,\"relay\":%lu,\"freq\":%.3f},"
     "\"gpsBaud\":%lu,\"sd\":%s,\"battery\":%.2f,\"uptime\":%lu,\"sta\":%s,\"staIp\":\"%s\",\"apIp\":\"192.168.4.1\",\"udVersion\":%lu}",
-    worst ? "true" : "false", worst ? jsonText(worst->name).c_str() : "", loraOk ? "true" : "false", (unsigned long)loraTxCount, (unsigned long)loraRxCount,
+    worst ? "true" : "false", worst ? jsonText(targetName(*worst, worstAis)).c_str() : "", loraOk ? "true" : "false", (unsigned long)loraTxCount, (unsigned long)loraRxCount,
     (unsigned long)loraRelayCount, loraFreq, (unsigned long)gpsBaud, sdOk ? "true" : "false", batteryVolts(), millis() / 1000,
     staConnected() ? "true" : "false", staConnected() ? WiFi.localIP().toString().c_str() : "", (unsigned long)userdataVersion());
   json += buf;
@@ -3429,7 +3662,9 @@ void webState() {
     json += ",\"dr\":" + stimaJson(stimaFilter.state(stimaNow()));
     json += ",\"log\":" + box.stateJson();
   }
-  json += ",\"msgStamp\":" + String(msgStamp()) + ",\"quiet\":" + quietJson() + ",\"track\":" + trackStateJson() + ",\"anchor\":" + anchorJson() + "}";
+  json += ",\"msgStamp\":" + String(msgStamp()) + ",\"quiet\":" + quietJson() + ",\"track\":" + trackStateJson() + ",\"anchor\":" + anchorJson() + ",\"n2k\":" + n2kJson() + ",\"ais\":";
+  aisJson(json);
+  json += "}";
   webSendJson(json);
 }
 
