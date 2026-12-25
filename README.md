@@ -167,3 +167,12 @@ Il plotter crea anche una sua rete WiFi e serve la stessa web app del nodo Helte
 Le carte arrivano al telefono dalla SD del plotter, quindi non serve internet. Waypoint, rotte e destinazione sono in comune: ciò che si cambia sul plotter compare sul telefono e viceversa. Il WiFi si spegne con la spunta "WiFi" nelle impostazioni.
 
 La web app è `web/index.html` (una copia è in `web/` del repository [Navigate-heltec-node](https://github.com/digitalimpresys/Navigate-heltec-node): vanno tenute uguali); `tools/embed_web.py` la comprime in `src/web_page.h` a ogni compilazione.
+
+## Collegamento via cavo USB
+
+Un tablet o telefono Android attaccato col cavo USB usa il T-Deck senza WiFi: l'app Navigate Core
+Junior manda sul cavo le stesse richieste della WiFi (`include/nav_cavo.h`, lo stesso file del nodo
+Heltec) e, se il cavo non risponde, torna alla WiFi. WiFi ed ESP-NOW (bussola, ponte strumenti) restano
+accesi. Nella modalità nodo la riga CAVO dice se l'app è collegata. Su iPhone e iPad il cavo non si
+può usare: resta la WiFi. Se il tablet non alimenta la scheda col cavo C-C (alcuni Samsung), usare un
+adattatore OTG da USB-C a USB-A e un cavo USB-A → USB-C.
