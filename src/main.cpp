@@ -4130,6 +4130,11 @@ void startWifi() {
   WiFi.mode(WIFI_AP);
   imuWifiStarted();
   WiFi.softAP(apSsid.c_str(), wifiPass, IMU_CHANNEL); // canale 1: lo stesso della bussola ESP-NOW
+  // Prova: senza risparmio energetico e con meno potenza in trasmissione. Su alcune schede ESP32-S3 la WiFi a
+  // tutta potenza fa cadere i telefoni appena collegati (alimentazione o antenna che non reggono i picchi).
+  WiFi.setSleep(false);
+  WiFi.setTxPower(WIFI_POWER_11dBm);
+  Serial.printf("WiFi: potenza %d (quarti di dBm), risparmio energetico spento\n", (int)WiFi.getTxPower());
   if(webNet == NET_BOAT && staSsid[0]) startSta();
   MDNS.begin(hostName.c_str());
   MDNS.addService("http", "tcp", 80);
