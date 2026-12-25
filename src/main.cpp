@@ -12,6 +12,7 @@
 #include <driver/i2s.h>
 #include <WiFi.h>
 #include <WebServer.h>
+#include "nav_cavo.h"
 #include <ESPmDNS.h>
 #include <ArduinoJson.h>
 #include <vector>
@@ -293,7 +294,7 @@ bool alarmSound = true;       // spunta nella pagina impostazioni, salvata in co
 bool sharePosition = true;    // trasmette la propria posizione; se spenta la barca resta invisibile ma riceve e ripete
 
 // Web app per il telefono, servita sulla rete WiFi creata dal plotter (la stessa del nodo Heltec)
-WebServer webServer(80);
+NavWebServer webServer(80); // risponde anche dal cavo USB (nav_cavo.h)
 bool wifiOn = true, wifiRunning = false;
 char wifiPass[33] = "navigate";
 // Collegamento, come sul nodo Heltec: 0 solo la rete del plotter con le carte della SD, 1 solo la rete del
@@ -408,6 +409,7 @@ void checkAlarms();
 void toggleAlarmSound();
 void toggleSharePosition();
 void startWifi();
+void webRoutes();
 void stopWifi();
 void startSta();
 void handleNetwork();
@@ -563,6 +565,7 @@ void setup() {
   initGPS();
   initLoRa();
   initSound();
+  webRoutes();
   if(wifiOn) startWifi();
   n2kBegin(); // ponte NMEA 2000 (strumenti e navi AIS): arriva dalla stessa ricezione ESP-NOW della bussola
   imuBegin(); // bussola esterna via ESP-NOW
@@ -1665,6 +1668,13 @@ void drawNodePage() {
     if(lastStateMs) snprintf(b, sizeof(b), "app %lu ric. (%lus fa)  ciclo %lums %s", stateRequests, ago, loopMaxShownMs, loopMaxShownStep);
     else snprintf(b, sizeof(b), "app: nessuna ric.  ciclo %lums %s", loopMaxShownMs, loopMaxShownStep);
     line("RETE", b, loopMaxShownMs > 1500 ? BAD : DIM);
+  }
+  // App collegata col cavo USB (nav_cavo.h)
+  if(cavoLastMs) {
+    unsigned long ago = (millis() - cavoLastMs) / 1000;
+    if(ago < 10) snprintf(b, sizeof(b), "app collegata via USB, %lu richieste", cavoRequests);
+    else snprintf(b, sizeof(b), "nessuna richiesta da %lus", ago);
+    line("CAVO", b, ago < 10 ? OK : DIM);
   }
 
   // GPS
@@ -3616,6 +3626,8 @@ void handleSerialCommands() {
   static String line;
   while(Serial.available()) {
     char c = Serial.read();
+    // Una domanda dell'app dal cavo USB (nav_cavo.h)
+    if(c == 0x01 && line.length() == 0) { webServer.cavoRequest(Serial); continue; }
     if(c != '\n' && c != '\r') { if(line.length() < 100) line += c; continue; }
     if(line.startsWith("msg ")) {
       String text = line.substring(4);
@@ -4145,31 +4157,32 @@ void startWifi() {
   MDNS.addService("navplotter", "tcp", 80);
   MDNS.addServiceTxt("navplotter", "tcp", "id", (const char*)idText);
   MDNS.addServiceTxt("navplotter", "tcp", "name", (const char*)boatName);
-  static bool handlersSet = false;
-  if(!handlersSet) {
-    handlersSet = true;
-    webServer.on("/", HTTP_GET, webRoot);
-    webServer.on("/api/state", HTTP_GET, webState);
-    webServer.on("/api/config", HTTP_GET, webGetConfig);
-    webServer.on("/api/config", HTTP_POST, webPostConfig);
-    webServer.on("/api/userdata", HTTP_GET, webGetUserdata);
-    webServer.on("/api/userdata", HTTP_POST, webPostUserdata);
-    webServer.on("/api/messages", HTTP_GET, webGetMessages);
-    webServer.on("/api/messages", HTTP_POST, webPostMessage);
-    webServer.on("/api/messages/read", HTTP_POST, webPostMessagesRead);
-    webServer.on("/api/quiet", HTTP_POST, webPostQuiet);
-    webServer.on("/api/anchor", HTTP_POST, webPostAnchor);
-    webServer.on("/api/track", HTTP_GET, webGetTrack);
-    webServer.on("/api/track.gpx", HTTP_GET, webGetTrackGpx);
-    webServer.on("/api/track/new", HTTP_POST, webPostTrackNew);
-    webServer.on("/api/log.zip", HTTP_GET, webGetLogZip);
-    webServer.on("/api/wifiscan", HTTP_GET, webGetWifiScan);
-    webServer.on("/api/mute", HTTP_POST, webPostMute);
-    webServer.onNotFound(webNotFound);
-  }
   webServer.begin();
   wifiRunning = true;
   Serial.printf("Rete WiFi %s, apri http://%s\n", apSsid.c_str(), WiFi.softAPIP().toString().c_str());
+}
+
+// Le route del server: valgono per la WiFi e per il cavo USB, quindi si registrano una volta all'avvio
+// anche con la WiFi spenta
+void webRoutes() {
+  webServer.on("/", HTTP_GET, webRoot);
+  webServer.on("/api/state", HTTP_GET, webState);
+  webServer.on("/api/config", HTTP_GET, webGetConfig);
+  webServer.on("/api/config", HTTP_POST, webPostConfig);
+  webServer.on("/api/userdata", HTTP_GET, webGetUserdata);
+  webServer.on("/api/userdata", HTTP_POST, webPostUserdata);
+  webServer.on("/api/messages", HTTP_GET, webGetMessages);
+  webServer.on("/api/messages", HTTP_POST, webPostMessage);
+  webServer.on("/api/messages/read", HTTP_POST, webPostMessagesRead);
+  webServer.on("/api/quiet", HTTP_POST, webPostQuiet);
+  webServer.on("/api/anchor", HTTP_POST, webPostAnchor);
+  webServer.on("/api/track", HTTP_GET, webGetTrack);
+  webServer.on("/api/track.gpx", HTTP_GET, webGetTrackGpx);
+  webServer.on("/api/track/new", HTTP_POST, webPostTrackNew);
+  webServer.on("/api/log.zip", HTTP_GET, webGetLogZip);
+  webServer.on("/api/wifiscan", HTTP_GET, webGetWifiScan);
+  webServer.on("/api/mute", HTTP_POST, webPostMute);
+  webServer.onNotFound(webNotFound);
 }
 
 void stopWifi() {
