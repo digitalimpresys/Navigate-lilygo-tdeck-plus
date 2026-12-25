@@ -1610,8 +1610,14 @@ void drawNodePage() {
   display.setTextSize(1);
   drawText("MODALITA' NODO", SCREEN_W - 6 - display.textWidth("MODALITA' NODO"), 9, 0, TFT_CYAN, BG);
 
+  // Le fasce degli allarmi stanno in basso: le righe si fermano prima, le meno importanti per ultime
+  bool anyCollision = false;
+  for(const auto& t : targets) if(t.alarm) anyCollision = true;
+  for(const auto& t : aisTargets) if(t.hasPos && t.alarm) anyCollision = true;
+  const int maxY = SCREEN_H - 24 - 18 * ((anyCollision ? 1 : 0) + (anchorAlarm ? 1 : 0)) - 12;
   int y = 28;
   auto line = [&](const char* label, const String& text, uint16_t color) {
+    if(y > maxY) return;
     display.setTextColor(DIM, BG);
     display.setCursor(6, y);
     display.print(label);
