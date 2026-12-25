@@ -159,6 +159,14 @@ enum AppState {MAP_VIEW, WAYPOINT_MGR, ROUTE_MGR, MENU, TEXT_INPUT, COMPASS_VIEW
 bool nodeMode = false;
 bool screenOff = false;
 unsigned long lastInputMs = 0;
+
+// Diagnostica della rete, sulla pagina della modalita' nodo e con il comando seriale "rete": il passo del
+// loop piu' lento degli ultimi 10 secondi (mentre gira, il WiFi non viene servito) e quante richieste
+// /api/state sono arrivate. Se le app cadono, dice se il plotter e' bloccato o se le richieste non arrivano.
+unsigned long loopMaxMs = 0, loopMaxShownMs = 0, loopWindowStart = 0, stateRequests = 0, lastStateMs = 0;
+const char* loopMaxStep = "";
+const char* loopMaxShownStep = "";
+unsigned long lastStationMs = 0;   // l'ultima volta che c'era almeno un telefono sulla rete del plotter
 AppState currentState = MAP_VIEW;
 
 // Popup e messaggi temporanei (al posto dei delay bloccanti della versione CYD)
@@ -566,20 +574,29 @@ void setup() {
   Serial.println("Plotter GPS Nautico T-Deck pronto");
 }
 
+// Esegue un passo del loop e ne tiene il tempo, per la diagnostica della rete
+#define LOOP_STEP(name, call) do { unsigned long _t = millis(); call; unsigned long _d = millis() - _t; \
+  if(_d > loopMaxMs) { loopMaxMs = _d; loopMaxStep = name; } } while(0)
+
 void loop() {
-  readGPS();
-  handleTouch();
-  handleKeypad();
-  handleTrackball();
-  handleLoRa();
-  handleSerialCommands();
-  checkAlarms();
-  checkAnchor();
-  handleSound();
-  handleNetwork();
-  imuLoop();
-  n2kLoop();
-  if(wifiRunning) webServer.handleClient();
+  if(millis() - loopWindowStart >= 10000) {
+    loopMaxShownMs = loopMaxMs; loopMaxShownStep = loopMaxStep;
+    loopMaxMs = 0; loopMaxStep = "";
+    loopWindowStart = millis();
+  }
+  LOOP_STEP("GPS", readGPS());
+  LOOP_STEP("touch", handleTouch());
+  LOOP_STEP("tastiera", handleKeypad());
+  LOOP_STEP("trackball", handleTrackball());
+  LOOP_STEP("LoRa", handleLoRa());
+  LOOP_STEP("seriale", handleSerialCommands());
+  LOOP_STEP("allarmi", checkAlarms());
+  LOOP_STEP("ancora", checkAnchor());
+  LOOP_STEP("suono", handleSound());
+  LOOP_STEP("WiFi bordo", handleNetwork());
+  LOOP_STEP("bussola", imuLoop());
+  LOOP_STEP("NMEA2000", n2kLoop());
+  if(wifiRunning) LOOP_STEP("web", webServer.handleClient());
 
   // Il messaggio temporaneo è scaduto: ridisegna senza
   if(messageUntil != 0 && millis() > messageUntil) {
@@ -588,7 +605,7 @@ void loop() {
     requestRedraw();
   }
 
-  updateDisplay();
+  LOOP_STEP("schermo", updateDisplay());
 }
 
 // ============================================
@@ -1636,6 +1653,18 @@ void drawNodePage() {
     snprintf(b, sizeof(b), "http://192.168.4.1   %d collegati", WiFi.softAPgetStationNum());
     line("", b, OK);
     if(staConnected()) { snprintf(b, sizeof(b), "bordo %s  %s.local", WiFi.localIP().toString().c_str(), hostName.c_str()); line("", b, OK); }
+    else if(webNet == NET_BOAT && staSsid[0]) {
+      // WiFi di bordo impostata ma non collegata: mentre la cerca la rete del plotter puo' cadere
+      if(staTrying) snprintf(b, sizeof(b), "bordo \"%.16s\": la cerco (la rete puo' cadere)", staSsid);
+      else snprintf(b, sizeof(b), "bordo \"%.16s\": non trovata", staSsid);
+      line("", b, BAD);
+    }
+  }
+  if(wifiRunning) {
+    unsigned long ago = lastStateMs ? (millis() - lastStateMs) / 1000 : 0;
+    if(lastStateMs) snprintf(b, sizeof(b), "app %lu richieste, ultima %lus fa  ciclo max %lums %s", stateRequests, ago, loopMaxShownMs, loopMaxShownStep);
+    else snprintf(b, sizeof(b), "app: nessuna richiesta  ciclo max %lums %s", loopMaxShownMs, loopMaxShownStep);
+    line("RETE", b, loopMaxShownMs > 1500 ? BAD : DIM);
   }
 
   // GPS
@@ -3616,6 +3645,11 @@ void handleSerialCommands() {
       trackNew(); Serial.println("Track: nuovo tracciato");
     } else if(line == "msgjson") {
       Serial.println(String("MSGJSON ") + msgListJson());
+    } else if(line == "rete") {
+      Serial.printf("Rete: WiFi %s, %d collegati, modalita' %s%s; app %lu richieste, ultima %lus fa; ciclo max %lu ms (%s)\n",
+        wifiRunning ? apSsid.c_str() : "spento", wifiRunning ? WiFi.softAPgetStationNum() : 0,
+        webNet == NET_BOAT ? "WiFi di bordo " : "solo plotter", webNet == NET_BOAT ? (staConnected() ? "collegata" : staTrying ? "in ricerca" : "non trovata") : "",
+        stateRequests, lastStateMs ? (millis() - lastStateMs) / 1000 : 0, loopMaxShownMs, loopMaxShownStep);
     } else if(line == "n2k") {
       Serial.printf("Ponte NMEA 2000: %s, %lu pacchetti, %lu errati, %lu msg/s al ponte; AIS %lu frasi, %lu messaggi, %lu errati, %d navi\n",
         n2kHeard() ? (n2kAlive() ? "ok" : "perso") : "mai sentito", (unsigned long)n2k.packets, (unsigned long)n2k.bad, (unsigned long)n2k.rate,
@@ -3794,6 +3828,8 @@ void webPostMute() {
 }
 
 void webState() {
+  stateRequests++;
+  lastStateMs = millis();
   String json;
   json.reserve(1600 + targets.size() * 270 + aisTargets.size() * 320);
   char buf[340];
@@ -4050,6 +4086,7 @@ void startSta() {
 // WiFi di bordo: mentre la si cerca la rete del plotter diventa instabile, quindi la ricerca si ferma dopo un po'
 // e si ripete ogni qualche minuto
 void handleNetwork() {
+  if(wifiRunning && WiFi.softAPgetStationNum() > 0) lastStationMs = millis();
   if(!wifiRunning || webNet != NET_BOAT || staSsid[0] == '\0') return;
   static bool wasConnected = false;
   bool connected = WiFi.status() == WL_CONNECTED;
@@ -4070,7 +4107,9 @@ void handleNetwork() {
   } else if(!staTrying && (long)(millis() - staNextTry) >= 0) {
     // Cercare la WiFi di bordo sposta di canale la rete del plotter e il telefono collegato lì cade: con un
     // telefono collegato alla rete del plotter si rimanda
-    if(WiFi.softAPgetStationNum() > 0) { staNextTry = millis() + 2000; return; } // searches as soon as the phone leaves
+    // Un telefono che si stacca per un attimo (schermo spento, cambio rete) torna di solito entro pochi secondi:
+    // si cerca la WiFi di bordo solo dopo un minuto senza nessuno, perche' la ricerca gli impedirebbe di rientrare
+    if(WiFi.softAPgetStationNum() > 0 || millis() - lastStationMs < 60000UL) { staNextTry = millis() + 2000; return; }
     startSta();
   }
 }
